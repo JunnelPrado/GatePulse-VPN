@@ -25,14 +25,123 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Locate Android Gradle Project
+      - name: Prepare & Locate Android Gradle Project
         id: locate
         run: |
-          SETTINGS_FILE="$(find . -maxdepth 3 -name "settings.gradle.kts" -o -name "settings.gradle" | head -n 1)"
+          ls -la
+          for z in *.zip; do
+            if [ -f "$z" ]; then
+              echo "Extracting uploaded archive: $z"
+              unzip -o -q "$z"
+            fi
+          done
+
+          SETTINGS_FILE="$(find . -maxdepth 4 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | head -n 1)"
+
           if [ -z "$SETTINGS_FILE" ]; then
-            echo "Error: Could not find settings.gradle.kts in repository."
-            exit 1
+            echo "settings.gradle.kts not found; assembling Gradle layout in ./GatePulseVPN..."
+            mkdir -p GatePulseVPN/app/src/main/java/io/gatepulse/vpnclient
+            mkdir -p GatePulseVPN/app/src/main/res/values
+            mkdir -p GatePulseVPN/app/src/main/res/xml
+
+            find . -maxdepth 3 -name "*.kt" ! -path "./GatePulseVPN/*" -exec cp {} GatePulseVPN/app/src/main/java/io/gatepulse/vpnclient/ \;
+            MANIFEST_FOUND="$(find . -maxdepth 3 -name "AndroidManifest.xml" ! -path "./GatePulseVPN/*" | head -n 1)"
+            if [ -n "$MANIFEST_FOUND" ]; then
+              cp "$MANIFEST_FOUND" GatePulseVPN/app/src/main/AndroidManifest.xml
+            fi
+            STRINGS_FOUND="$(find . -maxdepth 3 -name "strings.xml" ! -path "./GatePulseVPN/*" | head -n 1)"
+            if [ -n "$STRINGS_FOUND" ]; then
+              cp "$STRINGS_FOUND" GatePulseVPN/app/src/main/res/values/strings.xml
+            fi
+            PATHS_FOUND="$(find . -maxdepth 3 -name "file_paths.xml" ! -path "./GatePulseVPN/*" | head -n 1)"
+            if [ -n "$PATHS_FOUND" ]; then
+              cp "$PATHS_FOUND" GatePulseVPN/app/src/main/res/xml/file_paths.xml
+            fi
+
+            if [ ! -f GatePulseVPN/app/src/main/res/values/strings.xml ]; then
+              printf '<resources>\n    <string name="app_name">GatePulse VPN</string>\n</resources>\n' > GatePulseVPN/app/src/main/res/values/strings.xml
+            fi
+            if [ ! -f GatePulseVPN/app/src/main/res/xml/file_paths.xml ]; then
+              printf '<?xml version="1.0" encoding="utf-8"?>\n<paths>\n    <cache-path name="shared_ovpn" path="." />\n</paths>\n' > GatePulseVPN/app/src/main/res/xml/file_paths.xml
+            fi
+
+            cat <<'EOF' > GatePulseVPN/settings.gradle.kts
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "GatePulseVPN"
+          include(":app")
+          EOF
+
+            cat <<'EOF' > GatePulseVPN/build.gradle.kts
+          plugins {
+              id("com.android.application") version "8.6.0" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+
+            cat <<'EOF' > GatePulseVPN/gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          EOF
+
+            cat <<'EOF' > GatePulseVPN/app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "io.gatepulse.vpnclient"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "io.gatepulse.vpnclient"
+                  minSdk = 26
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0.0"
+              }
+              buildFeatures { compose = true }
+              composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+              lint {
+                  abortOnError = false
+                  checkReleaseBuilds = false
+              }
+          }
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.activity:activity-compose:1.9.2")
+              implementation(platform("androidx.compose:compose-bom:2024.06.00"))
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.material3:material3")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+          }
+          EOF
+
+            if [ ! -f GatePulseVPN/app/src/main/AndroidManifest.xml ]; then
+              echo "Error: AndroidManifest.xml and Kotlin source files were not found in the repository. Please upload GatePulseVPN-AndroidProject.zip or extract all files from the Android Export tab."
+              exit 1
+            fi
+
+            SETTINGS_FILE="GatePulseVPN/settings.gradle.kts"
           fi
+
           PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
           echo "Detected Android project directory: $PROJECT_DIR"
